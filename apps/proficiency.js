@@ -16,7 +16,7 @@ app.reg({
   // 旧版兼容: #露娜查战力安卓qq
   queryOld: {
     name: "战力查询(旧)",
-    rule: /^#*([^#]+?)\s*(?:honor)?(?:查战力|战力查询|战斗力查询)(安卓|安|果|苹果|ios|android|iOS|Android|华为|huawei|Huawei|HUAWEI)(QQ|q|qq|微信|w|wx|WX|微|v|vx|VX)?$/,
+    rule: /^#*([^#\s]+?)\s*(?:honor)?(?:查战力|战力查询|战斗力查询|战力)\s*(安卓|安|果|苹果|ios|android|huawei|华为)(qq|q|微信|wx|微|vx|v|w)?$/i,
     fn: ProficiencyQuery.queryOld,
   },
   // 设置默认平台

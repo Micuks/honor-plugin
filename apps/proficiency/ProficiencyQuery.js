@@ -55,9 +55,12 @@ function parsePlatform(str) {
 // 新版正则: #战力 英雄名 [平台]
 const newReg = /^#战力\s+(.+?)(?:\s+([\u4e00-\u9fa5a-zA-Z]+))?$/;
 
-// 旧版正则（兼容）
+// 未指定且无历史记录时的默认平台
+const DEFAULT_FALLBACK_PLATFORM = "aqq";
+
+// 旧版正则（兼容）: #露娜查战力安卓qq / 露娜战力 iosq
 const oldReg =
-  /^#*([^#]+?)\s*(?:honor)?(?:查战力|战力|查询|战斗力|战力查询|战斗力查询)(安卓|安|果|苹果|ios|android|iOS|Android|华为|huawei|Huawei|HUAWEI)(QQ|q|qq|微信|w|wx|WX|微|v|vx|VX)?$/;
+  /^#*([^#\s]+?)\s*(?:honor)?(?:查战力|战力查询|战斗力查询|战力|查询|战斗力)\s*(安卓|安|果|苹果|ios|android|huawei|华为)(qq|q|微信|wx|微|vx|v|w)?$/i;
 
 // 设置平台正则
 const setPlatformReg = /^#设置平台\s*(.+)$/;
@@ -68,43 +71,56 @@ const ProficiencyQuery = {
    */
   async queryNew(e) {
     const match = newReg.exec(e.msg);
-    if (!match) return;
+    if (!match) return false;
 
     const heroName = match[1].trim();
     const platformStr = match[2] || null;
+    const uid = String(e.user_id);
 
-    // 确定平台: 命令指定 > 用户默认 > 提示设置
+    // 确定平台: 命令指定(并记住) > 上次查询/用户默认 > 兜底默认(安卓QQ)
     let platform = parsePlatform(platformStr);
-    if (!platform) {
-      const saved = await UserStore.getPlatform(String(e.user_id));
+    let isFallback = false;
+    if (platform) {
+      try {
+        await UserStore.savePlatform(uid, platform);
+      } catch {}
+    } else {
+      let saved = null;
+      try {
+        saved = await UserStore.getPlatform(uid);
+      } catch {}
       if (saved) {
         platform = saved;
       } else {
-        e.reply("请指定平台，如: #战力 露娜 安卓qq\n或设置默认: #设置平台 安卓qq");
-        return;
+        platform = DEFAULT_FALLBACK_PLATFORM;
+        isFallback = true;
       }
     }
 
-    await doQuery(e, heroName, platform);
+    await doQuery(e, heroName, platform, { isFallback });
+    return true;
   },
 
   /**
-   * 旧版命令兼容: #露娜查战力安卓qq
+   * 旧版命令兼容: #露娜查战力安卓qq / 露娜战力 iosq
    */
   async queryOld(e) {
     const match = oldReg.exec(e.msg);
-    if (!match) return;
+    if (!match) return false;
 
     const heroName = match[1].trim();
-    let os = "a", client = "qq";
+    const osRaw = String(match[2] || "").toLowerCase();
+    const clientRaw = String(match[3] || "").toLowerCase();
+    const os = ["安卓", "安", "android", "华为", "huawei"].includes(osRaw) ? "a" : "i";
+    const client = !clientRaw || ["qq", "q"].includes(clientRaw) ? "qq" : "wx";
+    const platform = `${os}${client}`;
 
-    if (["安卓", "安", "android", "Android"].includes(match[2])) os = "a";
-    else os = "i";
+    try {
+      await UserStore.savePlatform(String(e.user_id), platform);
+    } catch {}
 
-    if (match[3] && ["QQ", "qq", "q"].includes(match[3])) client = "qq";
-    else if (match[3]) client = "wx";
-
-    await doQuery(e, heroName, `${os}${client}`);
+    await doQuery(e, heroName, platform);
+    return true;
   },
 
   /**
@@ -112,25 +128,26 @@ const ProficiencyQuery = {
    */
   async setPlatform(e) {
     const match = setPlatformReg.exec(e.msg);
-    if (!match) return;
+    if (!match) return false;
 
     const platform = parsePlatform(match[1]);
     if (!platform) {
       e.reply("无法识别平台\n支持: 安卓qq / 安卓微信 / 苹果qq / 苹果微信\n简写: aqq / awx / iqq / iwx");
-      return;
+      return true;
     }
 
     await UserStore.savePlatform(String(e.user_id), platform);
 
     const names = { aqq: "安卓QQ", awx: "安卓微信", iqq: "苹果QQ", iwx: "苹果微信" };
     e.reply(`默认平台已设为: ${names[platform] || platform}\n现在可以直接: #战力 英雄名`);
+    return true;
   },
 };
 
 /**
  * 执行查询
  */
-async function doQuery(e, heroName, platform) {
+async function doQuery(e, heroName, platform, { isFallback = false } = {}) {
   // 别名/错别字 → 官方英雄名
   const resolvedName = await HeroAlias.resolve(heroName);
 
@@ -142,7 +159,8 @@ async function doQuery(e, heroName, platform) {
   }
 
   const names = { aqq: "安卓QQ", awx: "安卓微信", iqq: "苹果QQ", iwx: "苹果微信" };
-  const platformName = names[platform] || platform;
+  const baseName = names[platform] || platform;
+  const platformName = isFallback ? `${baseName}(默认)` : baseName;
 
   const rendered = await Render.render("proficiency/index", {
     data: proficiency,
